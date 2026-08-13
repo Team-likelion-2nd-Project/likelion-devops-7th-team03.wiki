@@ -1,4 +1,4 @@
-# 링크 단축 서비스 — AWS 아키텍처 설명 (v11)
+# 링크 단축 서비스 — AWS 아키텍처 설명 (v13)
 
 - 리전: `ap-southeast-1`
 - 배포 성격: 2주 한시 데모 배포 (상시 운영 아님)
@@ -9,10 +9,10 @@
 | --- | --- |
 | 엣지/CDN | Route 53 → CloudFront(+WAF Web ACL) |
 | 진입점 | Internet Gateway → ALB (Multi-AZ, HTTPS:443) |
-| 컴퓨트 | EKS Managed Node Group (Worker Node ×2, AZ당 1개) — management-service / redirect-service Deployment + HPA |
+| 컴퓨트 | EKS Managed Node Group (Worker Node ×2, AZ당 1개) — management-service / redirect-service Deployment + HPA, 통계 집계·Redis→Firehose 릴레이 CronJob |
 | 캐시 | ElastiCache Redis Replication Group (Primary / Replica) |
 | DB | RDS MySQL Multi-AZ (Primary / Standby, 동기 복제) |
-| 클릭 이벤트 파이프라인 | Kinesis Data Streams → Kinesis Data Firehose → S3 → (EKS CronJob 트리거) Athena + Glue Data Catalog → RDS UPSERT |
+| 클릭 이벤트 파이프라인 | Redis Stream(원본 클릭 로그 버퍼) → 워커 Pod(EKS CronJob, Direct PUT) → Kinesis Data Firehose → S3 → (EKS CronJob 트리거) Athena + Glue Data Catalog → RDS UPSERT |
 | 관측성 | CloudWatch Logs/Metrics, CloudTrail, VPC Flow Logs, ALB 액세스 로그 |
 | 보안/비밀 관리 | Secrets Manager, ACM(us-east-1 CloudFront용 / ap-southeast-1 ALB용), WAF Web ACL |
 
@@ -25,13 +25,13 @@
 4. IGW → ALB, HTTPS:443 유입
 5. ALB → EKS Worker Node(AZ-A/AZ-B), :8080 (ALB Target Type: IP, Pod 직접 라우팅)
 6. Worker Node → ElastiCache 캐시 조회
-   - AZ-A: 조회 + 클릭 카운터 증가(Redis INCR)를 Primary에서 함께 처리
-   - AZ-B: 6a) 로컬 Replica에서 조회 / 6b) 카운터 증가는 Primary로 원격 기록
+   - AZ-A: 조회 + 클릭 카운터 증가(Redis INCR) + 클릭 로그 스트림 적재(Redis XADD)를 Primary에서 함께 처리
+   - AZ-B: 6a) 로컬 Replica에서 조회 / 6b) 카운터 증가(INCR) + 스트림 적재(XADD)는 Primary로 원격 기록
 7. 캐시 미스 시 RDS Primary로 직접 조회
 
 ### 비동기 — 실시간 수집 (8-10)
-8. Worker Node → Kinesis Data Streams (클릭 이벤트 발행, NAT 경유)
-9. Kinesis Data Streams → Kinesis Data Firehose 실시간 전달
+8. 워커 Pod(EKS CronJob) → ElastiCache Redis Stream 읽기 (XREADGROUP, 주기적 폴링)
+9. 워커 Pod → Kinesis Data Firehose PutRecordBatch 전송 (Direct PUT, NAT 경유)
 10. Firehose → S3 적재 (버퍼링 기준 배치)
 
 ### 비동기 — 배치 집계 (11-14, 별도 주기)
@@ -72,11 +72,3 @@
 - RTO/RPO 목표치는 추후 정의 예정
 
 
-
- 
-
- 
-[link_shortener_aws_architecture_v13.drawio](https://github.com/user-attachments/files/31020637/link_shortener_aws_architecture_v13.drawio)
-
-
-[AWS_아키텍처.md](https://github.com/user-attachments/files/31020812/AWS_.md)
