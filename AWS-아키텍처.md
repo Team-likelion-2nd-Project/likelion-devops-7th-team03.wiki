@@ -71,4 +71,8 @@
 - Route 53 Health Check 기반 Failover 라우팅 (2차 리전 스탠바이 구성 후 적용)
 - RTO/RPO 목표치는 추후 정의 예정
 
+ 
+[link_shortener_aws_architecture_v13.drawio](https://github.com/user-attachments/files/31020898/link_shortener_aws_architecture_v13.drawio)
+
+[AWS_아키텍처.md](https://github.com/user-attachments/files/31020902/AWS_.md)
 
