@@ -79,5 +79,4 @@
 [link_shortener_aws_architecture_v13.drawio](https://github.com/user-attachments/files/31020637/link_shortener_aws_architecture_v13.drawio)
 
 
-
-[AWS_아키텍처_설명_.md](https://github.com/user-attachments/files/30889619/AWS_._._.md)
+[AWS_아키텍처.md](https://github.com/user-attachments/files/31020812/AWS_.md)
