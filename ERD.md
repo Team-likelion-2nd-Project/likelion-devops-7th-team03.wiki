@@ -136,6 +136,55 @@ CREATE TABLE refresh_tokens (
 ```sql
 CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
 ```
+
+---
+ 
+### 3. links (링크)
+단축 링크 정보를 관리하는 테이블
+ 
+| 컬럼명 | 데이터 타입 | 제약조건 | 기본값 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT | PRIMARY KEY AUTO_INCREMENT | - | 내부 식별자 |
+| link_id | VARCHAR(36) | NOT NULL, UNIQUE | - | 외부 노출용 식별자(UUID) |
+| user_id | BIGINT | NOT NULL, FK | - | 소유자 (users.id) |
+| slug | VARCHAR(20) | NOT NULL, UNIQUE | - | 리다이렉트 경로 |
+| original_url | VARCHAR(2048) | NOT NULL | - | 원본 URL |
+| is_visible | BOOLEAN | NOT NULL | TRUE | 노출 여부(soft-delete 플래그) |
+| expires_at | DATETIME | NULL | NULL | 만료일시 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 생성일시 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP ON UPDATE | 수정일시 |
+ 
+#### DDL
+```sql
+CREATE TABLE links (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '내부 식별자',
+    link_id       VARCHAR(36)   NOT NULL UNIQUE COMMENT '외부 노출용 링크 식별자 (UUID)',
+    user_id       BIGINT        NOT NULL COMMENT '소유자 사용자 ID (내부 FK)',
+    slug          VARCHAR(20)   CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE COMMENT '단축 슬러그 (리다이렉트 경로, 대소문자 구분)',
+    original_url  VARCHAR(2048) NOT NULL COMMENT '원본 URL',
+    is_visible    BOOLEAN       NOT NULL DEFAULT TRUE COMMENT '노출 여부 (soft-delete 플래그)',
+    expires_at    DATETIME      NULL COMMENT '만료일시 (NULL이면 무기한)',
+    created_at    DATETIME      DEFAULT CURRENT_TIMESTAMP COMMENT '링크 생성일시',
+    updated_at    DATETIME      DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '링크 수정일시',
+ 
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    CONSTRAINT chk_slug_length CHECK (CHAR_LENGTH(slug) BETWEEN 4 AND 20)
+) COMMENT '단축 링크 정보 테이블';
+```
+ 
+#### 인덱스
+```sql
+CREATE INDEX idx_links_user_visible ON links(user_id, is_visible);
+CREATE INDEX idx_links_slug_visible ON links(slug, is_visible);
+CREATE INDEX idx_links_expires_at ON links(expires_at);
+```
+ 
+> **설계 노트**: 삭제는 hard-delete가 아닌 `is_visible = false` 처리로 이루어진다. 목록 조회·리다이렉트 등 모든 조회 쿼리는 `WHERE is_visible = true` 조건을 반드시 포함해야 하며, 삭제되어도 하위 통계 테이블(FK)은 CASCADE 없이 그대로 유지된다.
+> **slug 콜레이션 노트**: 테이블 기본 콜레이션(대소문자 무시)을 그대로 두면 `Ab3f2Xz`와 `ab3f2xz`가 같은 값으로 취급되어 UNIQUE 충돌이 잦아지고, Base62 슬러그의 실질 조합 수가 대폭 줄어든다(대소문자 미구분 시 약 44.9배 감소). 그래서 `slug`만 `ascii_bin`(대소문자 구분) 콜레이션을 명시했다.
+
+---
+### 4. 클릭 로그 파이프라인 (S3 기반, MySQL 테이블 아님)
+
 ## 테이블 명세
 
 *(작성 예정)*
