@@ -4,15 +4,138 @@
 
 ## 데이터베이스 구성
 
-- **MySQL**: 영구 데이터 저장(로컬 개발)
-- **Redis**: 임시 데이터 및 캐시
+### 데이터베이스 구성
+- **MySQL**: 영구 데이터 저장 (사용자, 링크, 통계 집계 결과)
+- **Redis**: 임시 데이터 및 캐시 (슬러그→원본 URL 캐시, 실시간 클릭 카운터, Rate Limit)
+- **S3 + Kinesis + Athena**: 클릭 원본 로그 수집·보관·집계
 - **RDS**: 영구 데이터 저장(배포)
-- **S3**: 리다이렉트 로그데이터
+- - **S3 + Kinesis + Athena**: 클릭 원본 로그 수집·보관·집계*
 
 ## ERD 다이어그램
 
-*(작성 예정)*
-
+## 🔗 전체 ERD
+ 
+```mermaid
+erDiagram
+    users ||--o{ links : "생성"
+    users ||--o{ refresh_tokens : "발급"
+    links ||--o{ link_daily_stats : "집계"
+    links ||--o{ link_daily_dimension_stats : "집계"
+ 
+    users {
+        BIGINT id PK
+        VARCHAR user_id
+        BIGINT kakao_id
+        VARCHAR nickname
+        VARCHAR email
+        VARCHAR status
+    }
+    refresh_tokens {
+        BIGINT id PK
+        BIGINT user_id FK
+        VARCHAR token_hash
+        DATETIME expires_at
+        DATETIME created_at
+    }
+    links {
+        BIGINT id PK
+        VARCHAR link_id
+        BIGINT user_id FK
+        VARCHAR slug
+        VARCHAR original_url
+        BOOLEAN is_visible
+        DATETIME expires_at
+    }
+    link_daily_stats {
+        BIGINT id PK
+        BIGINT link_id FK
+        DATE stat_date
+        INT click_count
+        INT visitor_count
+    }
+    link_daily_dimension_stats {
+        BIGINT id PK
+        BIGINT link_id FK
+        DATE stat_date
+        VARCHAR dimension_type
+        VARCHAR dimension_value
+        INT click_count
+    }
+```
+ 
+> 클릭 원본 로그(구 `click_events`)는 더 이상 MySQL 테이블이 아니라 S3에 쌓인다. 아래 "클릭 로그 파이프라인" 섹션 참조.
+ 
+---
+ 
+## 🗄️ MySQL 테이블 설계
+ 
+### 1. users (사용자)
+카카오 소셜 로그인 기반 사용자 정보를 관리하는 테이블
+ 
+| 컬럼명 | 데이터 타입 | 제약조건 | 기본값 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT | PRIMARY KEY AUTO_INCREMENT | - | 내부 식별자(조인용) |
+| user_id | VARCHAR(36) | NOT NULL, UNIQUE | - | 외부 노출용 식별자(UUID) |
+| kakao_id | BIGINT | NOT NULL, UNIQUE | - | 카카오 고유 회원번호 |
+| nickname | VARCHAR(50) | NULL | NULL | 카카오 닉네임(선택 동의항목) |
+| profile_image_url | VARCHAR(500) | NULL | NULL | 카카오 프로필 이미지(선택 동의항목) |
+| email | VARCHAR(100) | NULL | NULL | 카카오 이메일(선택 동의항목) |
+| status | VARCHAR(20) | NOT NULL | 'ACTIVE' | 계정 상태 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 가입일시 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP ON UPDATE | 수정일시 |
+ 
+#### DDL
+```sql
+CREATE TABLE users (
+    id                BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '내부 식별자 (조인용)',
+    user_id           VARCHAR(36)  NOT NULL UNIQUE COMMENT '외부 노출용 사용자 식별자 (UUID)',
+    kakao_id          BIGINT       NOT NULL UNIQUE COMMENT '카카오 고유 회원번호',
+    nickname          VARCHAR(50)  NULL COMMENT '카카오 닉네임 (선택 동의항목, NULL 가능)',
+    profile_image_url VARCHAR(500) NULL COMMENT '카카오 프로필 이미지 URL (선택 동의항목)',
+    email             VARCHAR(100) NULL COMMENT '카카오 이메일 (선택 동의항목, NULL 가능)',
+    status            VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE' COMMENT '계정 상태 (ACTIVE/WITHDRAWN)',
+    created_at        DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '가입(최초 로그인) 일시',
+    updated_at        DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '정보 수정 일시'
+) COMMENT '사용자 기본 정보 테이블';
+```
+ 
+#### 인덱스
+```sql
+CREATE INDEX idx_users_created_at ON users(created_at);
+```
+> `kakao_id`는 `UNIQUE` 제약으로 이미 자동 인덱스가 생성되므로, 별도의 `idx_users_kakao_id`는 두지 않는다(동일 컬럼에 인덱스 중복 생성 시 조회 이득 없이 쓰기 비용만 증가).
+ 
+---
+ 
+### 2. refresh_tokens (리프레시 토큰)
+JWT 재발급(로그아웃 시 폐기 포함)에 쓰이는 리프레시 토큰 저장 테이블
+ 
+| 컬럼명 | 데이터 타입 | 제약조건 | 기본값 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT | PRIMARY KEY AUTO_INCREMENT | - | 내부 식별자 |
+| user_id | BIGINT | NOT NULL, FK | - | 토큰 소유자 (users.id) |
+| token_hash | VARCHAR(255) | NOT NULL, UNIQUE | - | 리프레시 토큰 해시값 |
+| expires_at | DATETIME | NOT NULL | - | 토큰 만료 일시 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 토큰 발급 일시 |
+ 
+#### DDL
+```sql
+CREATE TABLE refresh_tokens (
+    id         BIGINT       AUTO_INCREMENT PRIMARY KEY COMMENT '내부 식별자',
+    user_id    BIGINT       NOT NULL COMMENT '토큰 소유자 사용자 ID (users.id, 내부 FK)',
+    token_hash VARCHAR(255) NOT NULL COMMENT '리프레시 토큰 해시값 (원본 토큰은 저장하지 않음)',
+    expires_at DATETIME     NOT NULL COMMENT '토큰 만료 일시',
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '토큰 발급 일시',
+ 
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    CONSTRAINT uk_refresh_tokens_token_hash UNIQUE (token_hash)
+) ENGINE=InnoDB COMMENT '리프레시 토큰 저장 테이블';
+```
+ 
+#### 인덱스
+```sql
+CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+```
 ## 테이블 명세
 
 *(작성 예정)*
