@@ -183,7 +183,142 @@ CREATE INDEX idx_links_expires_at ON links(expires_at);
 > **slug 콜레이션 노트**: 테이블 기본 콜레이션(대소문자 무시)을 그대로 두면 `Ab3f2Xz`와 `ab3f2xz`가 같은 값으로 취급되어 UNIQUE 충돌이 잦아지고, Base62 슬러그의 실질 조합 수가 대폭 줄어든다(대소문자 미구분 시 약 44.9배 감소). 그래서 `slug`만 `ascii_bin`(대소문자 구분) 콜레이션을 명시했다.
 
 ---
+ 
 ### 4. 클릭 로그 파이프라인 (S3 기반, MySQL 테이블 아님)
+ 
+```
+[Redirect 요청]
+      │
+      ├──► Redis (실시간 집계, 즉시 반영 — "오늘 하루치" 조회 전용)
+      │      stats:{date}:link:{id}:clicks   (String, INCR)
+      │      stats:{date}:link:{id}:uv       (HyperLogLog, PFADD)
+      │
+      └──► Data Firehose ──► S3 (원본 클릭 로그 저장, Glue Catalog: click_events)
+                                    │
+                                    ▼
+                          K8s CronJob (주기 실행)
+                                    │
+                                    ▼
+                      AWS Athena (S3 데이터 집계 쿼리)
+                                    │
+                                    ▼
+                   MySQL 적재 (link_daily_stats, link_daily_dimension_stats)
+```
+ 
+**메인 DB와 리다이렉터 분리**: 리다이렉트를 처리하는 서버(redirector)는 클릭 발생 시 MySQL을 전혀 거치지 않고, Redis(실시간)와 Firehose(원본 저장)로만 이벤트를 흘려보낸다. 
+ 
+**두 개의 통계 소스와 역할 분담**:
+- **Redis**: "오늘 하루치" 실시간 수치 조회 전용. 즉시 반영되지만 `is_bot` 필터링이 적용되지 않은 잠정치.
+- **Athena → MySQL**: 확정 통계(정산/공식 통계)의 유일한 소스. 원본 로그(S3) 기반이라 `is_bot` 필터링이 가능하고, `link_daily_stats`/`link_daily_dimension_stats`에 적재되는 값이 최종적으로 신뢰하는 값이다.
+#### Athena 테이블 정의 (Glue Catalog)
+ 
+Terraform에 `aws_glue_catalog_table.click_events`로 정의되어 있으며, Athena 쿼리에서는 아래 이름을 그대로 사용한다.
+ 
+```
+DB명:    snipy_click_logs
+테이블명: click_events
+```
+ 
+**파티션은 projection이 적용되어 있어 `MSCK REPAIR`나 `ADD PARTITION`이 불필요하다** — 새 파티션(날짜)이 생겨도 자동으로 인식된다:
+```
+projection.enabled        = true
+storage.location.template = "s3://<click_logs 버킷>/year=${year}/month=${month}/day=${day}/"
+```
+ 
+**컬럼 정의:**
+ 
+| 컬럼명 | 타입 | 비고 |
+|---|---|---|
+| event_id | string | 이벤트 고유 id |
+| schema_version | int | 로그 스키마 버전|
+| link_id | bigint | `links.id`(내부 PK)|
+| clicked_at | string | 클릭 발생 시각 |
+| visitor_id | string | 방문자 식별 쿠키 UUID|
+| language | string | 클라이언트 언어 |
+| user_agent | string | User-Agent 원문 |
+| device_type | string | 기기 유형 |
+| operating_system | string | OS |
+| browser | string | 브라우저 |
+| referrer | string | 유입 경로 원문 |
+| referrer_category | string | 유입 경로 분류값|
+| is_bot | boolean | 봇/크롤러 여부|
+ 
+> 개인정보 처리(원본 IP 비저장, `visitor_id` 쿠키 방식, `referrer_category`/`is_bot` 분류)는 redirector 단계에서 이미 가공되어 이 스키마로 들어온다 — 즉 "Athena 집계 단계에서 가공"이 아니라 **redirector가 Firehose로 보내기 전에 이미 가공 완료된 값**이 이 컬럼들에 담긴다.
+
+---
+ 
+### 5. link_daily_stats (일별 통계 집계)
+클릭 로그 파이프라인(Athena 집계 결과)을 일 단위로 저장한 테이블
+ 
+| 컬럼명 | 데이터 타입 | 제약조건 | 기본값 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT | PRIMARY KEY AUTO_INCREMENT | - | 집계 row ID |
+| link_id | BIGINT | NOT NULL, FK | - | 집계 대상 링크 (links.id) |
+| stat_date | DATE | NOT NULL | - | 집계 기준일 |
+| click_count | INT | NOT NULL | 0 | 해당일 클릭 수 |
+| visitor_count | INT | NOT NULL | 0 | 해당일 순 방문자 수(UV) |
+ 
+#### DDL
+```sql
+CREATE TABLE link_daily_stats (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '집계 row 식별자',
+    link_id       BIGINT   NOT NULL COMMENT '집계 대상 링크 ID (내부 FK)',
+    stat_date     DATE     NOT NULL COMMENT '집계 기준일',
+    click_count   INT      NOT NULL DEFAULT 0 COMMENT '해당일 클릭 수',
+    visitor_count INT      NOT NULL DEFAULT 0 COMMENT '해당일 순 방문자 수 (UV)',
+ 
+    FOREIGN KEY (link_id) REFERENCES links(id),
+    UNIQUE KEY uq_link_date (link_id, stat_date),
+    CONSTRAINT chk_click_count CHECK (click_count >= 0),
+    CONSTRAINT chk_visitor_count CHECK (visitor_count >= 0)
+) COMMENT '링크별 일별 클릭/방문자 통계 집계 테이블';
+```
+ 
+#### 인덱스
+```sql
+CREATE INDEX idx_daily_stats_link_date ON link_daily_stats(link_id, stat_date);
+```
+ 
+> **설계 노트**: 배치/스트리밍 작업이 `click_events`를 주기적으로 집계해 채워 넣는 테이블. 기간별 조회, 일별 증감률, 링크별 비교 API는 모두 이 테이블만으로 처리되어 대용량 원본 로그를 직접 조회하지 않는다. `click_events`와 달리 장기 보관 가능한 경량 테이블.
+ 
+---
+ 
+### 6. link_daily_dimension_stats (일별 차원 통계 집계)
+유입 경로 / 디바이스 / 지역처럼 "하루에 여러 값이 나오는" 통계를 일 단위로 집계한 테이블
+ 
+| 컬럼명 | 데이터 타입 | 제약조건 | 기본값 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT | PRIMARY KEY AUTO_INCREMENT | - | 집계 row ID |
+| link_id | BIGINT | NOT NULL, FK | - | 집계 대상 링크 (links.id) |
+| stat_date | DATE | NOT NULL | - | 집계 기준일 |
+| dimension_type | VARCHAR(20) | NOT NULL | - | 통계 종류 (`referrer` / `device` / `region`) |
+| dimension_value | VARCHAR(100) | NOT NULL | - | 실제 값 (예: `instagram`, `mobile`, `seoul`) |
+| click_count | INT | NOT NULL | 0 | 해당일·해당 값의 클릭 수 |
+ 
+#### DDL
+```sql
+CREATE TABLE link_daily_dimension_stats (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '집계 row 식별자',
+    link_id         BIGINT       NOT NULL COMMENT '집계 대상 링크 ID (내부 FK)',
+    stat_date       DATE         NOT NULL COMMENT '집계 기준일',
+    dimension_type  VARCHAR(20)  NOT NULL COMMENT '통계 종류: referrer, device, region',
+    dimension_value VARCHAR(100) NOT NULL COMMENT '실제 값 (예: instagram, mobile, seoul)',
+    click_count     INT          NOT NULL DEFAULT 0 COMMENT '해당일·해당 값의 클릭 수',
+ 
+    FOREIGN KEY (link_id) REFERENCES links(id),
+    UNIQUE KEY uq_dim (link_id, stat_date, dimension_type, dimension_value),
+    CONSTRAINT chk_dim_click_count CHECK (click_count >= 0)
+) COMMENT '링크별 일별 유입경로/디바이스/지역 분포 집계 테이블';
+```
+ 
+#### 인덱스
+```sql
+CREATE INDEX idx_dim_stats_lookup ON link_daily_dimension_stats(link_id, dimension_type, stat_date);
+```
+ 
+> **설계 노트**: 유입경로/디바이스/지역은 하루에 링크 하나당 여러 값(예: instagram 50건, kakaotalk 30건)이 나올 수 있어, `link_daily_stats`처럼 컬럼을 늘리는 방식 대신 "종류(`dimension_type`)+값(`dimension_value`)을 row로 표현"하는 구조
+
+
 
 ## 테이블 명세
 
