@@ -228,7 +228,7 @@ storage.location.template = "s3://<click_logs 버킷>/year=${year}/month=${month
 |---|---|---|
 | event_id | string | 이벤트 고유 id |
 | schema_version | int | 로그 스키마 버전|
-| link_id | bigint | `links.id`(내부 PK)|
+| link_id | bigint | `links.id`(내부 PK) |
 | clicked_at | string | 클릭 발생 시각 |
 | visitor_id | string | 방문자 식별 쿠키 UUID|
 | language | string | 클라이언트 언어 |
@@ -238,9 +238,36 @@ storage.location.template = "s3://<click_logs 버킷>/year=${year}/month=${month
 | browser | string | 브라우저 |
 | referrer | string | 유입 경로 원문 |
 | referrer_category | string | 유입 경로 분류값|
-| is_bot | boolean | 봇/크롤러 여부|
+| is_bot | boolean | 봇/크롤러 여부 |
  
 > 개인정보 처리(원본 IP 비저장, `visitor_id` 쿠키 방식, `referrer_category`/`is_bot` 분류)는 redirector 단계에서 이미 가공되어 이 스키마로 들어온다 — 즉 "Athena 집계 단계에서 가공"이 아니라 **redirector가 Firehose로 보내기 전에 이미 가공 완료된 값**이 이 컬럼들에 담긴다.
+
+---
+ 
+#### 배치 집계 쿼리 (Athena, K8s CronJob에서 실행)
+ 
+`is_bot = false` 필터는 4개 쿼리 모두 공통. `{yyyy}/{MM}/{dd}`는 파티션 projection 값(전일 기준).
+ 
+```sql
+-- link_daily_stats (클릭 수 / UV)
+SELECT link_id,
+       COUNT(*) AS click_count,
+       COUNT(DISTINCT visitor_id) AS visitor_count
+FROM click_events
+WHERE is_bot = false
+  AND year = '{yyyy}' AND month = '{MM}' AND day = '{dd}'
+GROUP BY link_id;
+-- → link_daily_stats(link_id, stat_date, click_count, visitor_count)에 UPSERT
+--   (uq_link_date UNIQUE KEY로 재실행 시 덮어쓰기 가능해야 함)
+ 
+-- link_daily_dimension_stats — referrer / device는 동일 패턴, dimension_type만 바뀜
+SELECT link_id, 'referrer' AS dimension_type, referrer_category AS dimension_value, COUNT(*) AS click_count
+FROM click_events
+WHERE is_bot = false AND year = '{yyyy}' AND month = '{MM}' AND day = '{dd}'
+GROUP BY link_id, referrer_category;
+```
+**증감률은 이 배치에서 계산하지 않는다** — CronJob은 하루치 집계값만 `link_daily_stats`에 저장하고, 증감률(전일 대비)은 API 서빙 시점에 MySQL에서 전일 row와 비교해 계산한다
+
 
 ---
  
@@ -312,14 +339,127 @@ CREATE TABLE link_daily_dimension_stats (
 ```sql
 CREATE INDEX idx_dim_stats_lookup ON link_daily_dimension_stats(link_id, dimension_type, stat_date);
 ```
- 
+
 > **설계 노트**: 유입경로/디바이스/지역은 하루에 링크 하나당 여러 값(예: instagram 50건, kakaotalk 30건)이 나올 수 있어, `link_daily_stats`처럼 컬럼을 늘리는 방식 대신 "종류(`dimension_type`)+값(`dimension_value`)을 row로 표현"하는 구조
+
+---
+ 
+## 🔴 Redis 데이터 구조
+ 
+### 1. 슬러그 → 원본 URL 캐시
+리다이렉트 API의 초당 800회 처리를 위해 DB 조회 없이 즉시 응답하는 캐시
+ 
+```
+# Key: link:slug:{slug}
+# Value: 원본 URL 문자열
+# TTL: 3600초 (1시간, 링크 수정/삭제 시 즉시 무효화 처리)
+ 
+SET "link:slug:my-link" "https://example.com/very/long/path" EX 3600
+```
+ 
+### 2. 실시간 클릭 카운터
+DB 쓰기 부하를 줄이기 위해 Redis에서 우선 카운트. `is_bot` 필터링 없는 잠정치이며, 확정 통계는 Athena→MySQL 쪽이 유일한 소스다(위 "클릭 로그 파이프라인" 참조).
+ 
+```
+# Key: stats:{date}:link:{id}:clicks
+# Value: 정수 카운터 (String, INCR)
+# TTL: 259200초 (3일 — 배치 집계 완료까지의 버퍼)
+ 
+INCR "stats:2026-07-30:link:1:clicks"
+EXPIRE "stats:2026-07-30:link:1:clicks" 259200
+```
+ 
+> `{id}`는 `links.id`(내부 PK, 숫자) 기준이다 — Athena 테이블의 `link_id`(bigint) 컬럼과 동일한 기준값을 쓴다. UUID(`links.link_id`)가 아니다.
+ 
+### 3. 순 방문자(UV) 판별용 HyperLogLog
+동일 사용자의 중복 클릭을 하루 단위로 걸러내기 위한 구조. 정확한 카운트가 필요한 Athena→MySQL 집계와 달리, Redis 실시간 UV는 **HyperLogLog(근사치 카디널리티 추정 자료구조)**로 처리해 메모리를 절약한다(기존 설계에서 검토했던 Set+SADD 방식보다 가벼움 — 초당 800클릭 규모에서 Set은 멤버 수만큼 메모리를 그대로 쓰지만, HyperLogLog는 고정된 소량 메모리로 근사 카디널리티를 낸다).
+ 
+```
+# Key: stats:{date}:link:{id}:uv
+# Member: visitor_id (쿠키로 발급한 UUID, PFADD)
+# TTL: 259200초 (3일)
+ 
+PFADD "stats:2026-07-30:link:1:uv" "8f14e45f-ceea-4b19-9f7a-1234567890ab"
+EXPIRE "stats:2026-07-30:link:1:uv" 259200
+PFCOUNT "stats:2026-07-30:link:1:uv"   -- 근사 UV 조회
+```
+ 
+> HyperLogLog는 정확한 값이 아니라 근사치이므로, "오늘 하루치 실시간 조회"에만 쓰고 정산/공식 통계는 반드시 Athena→MySQL(`link_daily_stats.visitor_count`, `COUNT DISTINCT visitor_id` 기반 정확값)을 참조해야 한다.
+ 
+### 4. Rate Limit
+과도한 요청으로부터 서비스를 보호하기 위한 요청 횟수 제한
+ 
+```
+# Key: rate_limit:{client_ip 또는 user_id}
+# Value: 요청 횟수
+# TTL: 1초
+ 
+INCR "rate_limit:user-123"
+EXPIRE "rate_limit:user-123" 1
+```
+ 
+---
+ 
+## 🔗 테이블 관계 및 제약조건
+ 
+### 외래키 관계
+```
+users (1) ←──────── (N) links
+links (1) ←──────── (N) link_daily_stats
+links (1) ←──────── (N) link_daily_dimension_stats
+```
+
+### 비즈니스 제약조건
+1. **소유권 일관성**: `links.user_id`는 반드시 `users.id`에 존재하는 값이어야 하며, 링크 수정/삭제 API는 요청자의 `user_id`와 `links.user_id`가 일치할 때만 처리된다.
+2. **노출 상태 일관성**: `links.is_visible = false`인 링크는 리다이렉트(`/{slug}`) 및 목록 조회 API에서 항상 제외되어야 한다.
+3. **집계 정합성**: `link_daily_stats.click_count`의 합계, `link_daily_dimension_stats`의 `dimension_type`별 합계는 동일 기간 S3에 쌓인 원본 클릭 로그(is_bot=false 기준)와 일치해야 하며, Athena 집계 로직에서 이 정합성을 검증한다.
+4. **슬러그 유일성**: `links.slug`는 삭제(is_visible=false)된 링크 포함 전체 테이블 범위에서 UNIQUE하며 대소문자를 구분한다(ascii_bin). 재사용 정책이 필요할 경우 별도 검토가 필요하다.
+---
+ 
+## 📊 성능 최적화
+ 
+### 1. 인덱스 전략
+ 
+**복합 인덱스**
+```sql
+-- 리다이렉트 시 슬러그 조회 최적화 (캐시 미스 시 fallback)
+CREATE INDEX idx_links_slug_visible ON links(slug, is_visible);
+ 
+-- 링크별 기간 통계 조회 최적화
+CREATE INDEX idx_daily_stats_link_date ON link_daily_stats(link_id, stat_date);
+```
+ 
+**커버링 인덱스**
+```sql
+-- 통계 조회 시 click_count, visitor_count까지 인덱스로 커버
+CREATE INDEX idx_daily_stats_covering ON link_daily_stats(link_id, stat_date, click_count, visitor_count);
+```
+
+### 3. Redis 최적화
+ 
+**Hash 구조로 메모리 절약**
+```
+HMSET "link_meta:my-link"
+       "original_url" "https://example.com/..."
+       "user_id" "user-123"
+EXPIRE "link_meta:my-link" 3600
+```
+ 
+**Pipeline 배치 처리**
+```
+PIPELINE
+    INCR "click_count:link-1:2026-07-30"
+    SADD "visitors:link-1:2026-07-30" "3a7bd3e2360a3d..."
+    INCR "rate_limit:user-123"
+EXEC
+```
+ 
+---
 
 
 
 ## 테이블 명세
 
-*(작성 예정)*
 
 ## 최근 변경사항 (반영 대기)
 
