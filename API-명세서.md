@@ -224,39 +224,30 @@ Location: https://example.com/target-url
 
 ### 3-1. 기간별 클릭/방문자 수
 
-**Method**: `GET` · **URI**: `/api/v1/links/{linkId}/stats/period`
+Method: GET · URI: /api/links/{linkId}/stats/daily · 액세스 토큰: 필요
+Query: from, to (YYYY-MM-DD)
 
-```json
 {
-  "code": 200,
-  "data": {
-    "linkId": "550e8400-e29b-41d4-a716-446655440001",
-    "period": { "from": "2026-07-01", "to": "2026-07-28" },
+  "daily": [
+    { "date": "2026-07-01", "clickCount": 120, "visitorCount": 98 }
+  ],
+  "summary": {
     "totalClicks": 3420,
-    "totalVisitors": 2810,
-    "dailyBreakdown": [
-      { "date": "2026-07-01", "clicks": 120, "visitors": 98 }
-    ]
-  },
-  "message": "기간별 통계 조회 성공"
+    "sumOfDailyVisitors": 2810,
+    "avgDailyClicks": 122.1,
+    "peakClicks": 340,
+    "activeDays": 28
+  }
 }
-```
 
 ### 3-2. 기간별 클릭수/방문자수 조회 (interval 지정)
 
-**Method**: `GET` · **URI**: `/api/v1/links/{linkId}/stats/time?interval={month|day|hour|minute}&start=YYYY-MM-DD` · **액세스 토큰**: 필수
+Method: GET · URI: /api/links/stats/compare · 액세스 토큰: 필요
+Query: linkIds (여러 개), from, to
 
-```json
-{
-  "code": 200,
-  "data": {
-    "linkId": "550e8400-e29b-41d4-a716-446655440001",
-    "interval": "day",
-    "stats": [{ "datetime": "2026-07-28", "clicks": 340, "visitors": 280 }]
-  },
-  "message": "기간별 통계 조회 성공"
-}
-```
+[
+  { "linkId": "550e8400-...440001", "slug": "my-link", "title": "블로그", "totalClicks": 3420, "sumOfDailyVisitors": 2810, "peakDailyClicks": 340 }
+]
 
 ### 3-3. 링크별 클릭/방문자 수 비교
 
@@ -274,16 +265,12 @@ Location: https://example.com/target-url
 
 ### 3-4. 유입 경로 분석
 
-**Method**: `GET` · **URI**: `/api/v1/links/{linkId}/stats/referrer` · **액세스 토큰**: 필수
+Method: GET · URI: /api/links/{linkId}/stats/referrers · 액세스 토큰: 필요  
+Query: from, to
 
-```json
-{
-  "code": 200,
-  "data": { "linkId": "550e8400-e29b-41d4-a716-446655440001", "referrers": [
-    { "source": "twitter.com", "clicks": 1200, "percentage": 35.1 }
-  ]},
-  "message": "유입 경로 분석 조회 성공"
-}
+[
+  { "referrerCategory": "INSTAGRAM", "clickCount": 1200, "percentage": 35.1 }
+]
 ```
 
 ### 3-5. 일별 증감률 조회
