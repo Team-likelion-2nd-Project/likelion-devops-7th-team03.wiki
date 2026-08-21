@@ -250,14 +250,19 @@ Response — 200 OK
 ```
 
 ---
-### 3-2. 기간별 클릭수/방문자수 조회 (interval 지정)
+### 3-2. 링크별 클릭/방문자 수 비교
 
-Method: GET · URI: /api/links/stats/compare · 액세스 토큰: 필요
+Method: `GET` · URI: `/api/links/stats/compare` · 액세스 토큰: 필요
 
-Query: linkIds (여러 개), from, to
+| key | 설명 | 타입 | 필수 | Nullable |
+|---|---|---|---|---|
+| linkIds | 비교할 링크 ID 목록 | List\<String\> | O | X |
+| from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
+| to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
 
 Response — 200 OK
 
+```json
 [
   {
     "linkId": "550e8400-...440001",
@@ -268,26 +273,29 @@ Response — 200 OK
     "peakDailyClicks": 340
   }
 ]
+```
+
+---
 
 ### 3-3. 링크별 클릭/방문자 수 비교
 
-Method: GET · URI: /api/links/stats/compare · 액세스 토큰: 필요
+### 3-3. 유입 경로 분석
 
-Query: linkIds (여러 개), from, to
+Method: `GET` · URI: `/api/links/{linkId}/stats/referrers` · 액세스 토큰: 필요
+
+| key | 설명 | 타입 | 필수 | Nullable |
+|---|---|---|---|---|
+| linkId | 조회할 링크 ID (path variable) | String | O | X |
+| from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
+| to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
 
 Response — 200 OK
 
+```json
 [
-  {
-    "linkId": "550e8400-...440001",
-    "slug": "my-link",
-    "title": "블로그",
-    "totalClicks": 3420,
-    "sumOfDailyVisitors": 2810,
-    "peakDailyClicks": 340
-  }
+  { "referrerCategory": "INSTAGRAM", "clickCount": 1200, "percentage": 35.1 }
 ]
-
+```
 ### 3-4. 유입 경로 분석
 
 Method: GET · URI: /api/links/{linkId}/stats/referrers · 액세스 토큰: 필요
