@@ -224,9 +224,12 @@ Location: https://example.com/target-url
 
 ### 3-1. 기간별 클릭/방문자 수
 
-Method: GET · URI: /api/links/{linkId}/stats/daily · 액세스 토큰: 필요
-Query: from, to (YYYY-MM-DD)
+**Method**: `GET` · **URI**: `/api/links/{linkId}/stats/daily` · **액세스 토큰**: 필요
 
+**Query**: `from`, `to` (YYYY-MM-DD)
+
+**Response — 200 OK**
+```json
 {
   "daily": [
     { "date": "2026-07-01", "clickCount": 120, "visitorCount": 98 }
@@ -243,10 +246,20 @@ Query: from, to (YYYY-MM-DD)
 ### 3-2. 기간별 클릭수/방문자수 조회 (interval 지정)
 
 Method: GET · URI: /api/links/stats/compare · 액세스 토큰: 필요
+
 Query: linkIds (여러 개), from, to
 
+Response — 200 OK
+
 [
-  { "linkId": "550e8400-...440001", "slug": "my-link", "title": "블로그", "totalClicks": 3420, "sumOfDailyVisitors": 2810, "peakDailyClicks": 340 }
+  {
+    "linkId": "550e8400-...440001",
+    "slug": "my-link",
+    "title": "블로그",
+    "totalClicks": 3420,
+    "sumOfDailyVisitors": 2810,
+    "peakDailyClicks": 340
+  }
 ]
 
 ### 3-3. 링크별 클릭/방문자 수 비교
@@ -265,13 +278,14 @@ Query: linkIds (여러 개), from, to
 
 ### 3-4. 유입 경로 분석
 
-Method: GET · URI: /api/links/{linkId}/stats/referrers · 액세스 토큰: 필요  
+Method: GET · URI: /api/links/{linkId}/stats/referrers · 액세스 토큰: 필요
 Query: from, to
+
+Response — 200 OK
 
 [
   { "referrerCategory": "INSTAGRAM", "clickCount": 1200, "percentage": 35.1 }
 ]
-```
 
 ### 3-5. 일별 증감률 조회
 
