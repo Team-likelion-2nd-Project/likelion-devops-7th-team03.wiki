@@ -296,19 +296,8 @@ Response — 200 OK
   { "referrerCategory": "INSTAGRAM", "clickCount": 1200, "percentage": 35.1 }
 ]
 ```
-### 3-4. 유입 경로 분석
 
-Method: GET · URI: /api/links/{linkId}/stats/referrers · 액세스 토큰: 필요
-
-Query: from, to
-
-Response — 200 OK
-
-[
-  { "referrerCategory": "INSTAGRAM", "clickCount": 1200, "percentage": 35.1 }
-]
-
-### 3-5. 일별 증감률 조회
+### 3-4. 일별 증감률 조회
 
 **Method**: `GET` · **URI**: `/api/v1/links/{linkId}/stats/daily-change` · **액세스 토큰**: 필수
 
@@ -325,6 +314,6 @@ Response — 200 OK
 }
 ```
 
-### 3-6. 기타 (미정)
+### 3-5. 기타 (미정)
 
 Notion 원본에 제목/내용 미정인 엔드포인트 초안 몇 개 남아있음 (카테고리: 통계 등). 담당자 확정 시 채울 것.
