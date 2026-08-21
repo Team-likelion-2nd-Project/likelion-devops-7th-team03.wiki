@@ -224,9 +224,13 @@ Location: https://example.com/target-url
 
 ### 3-1. 기간별 클릭/방문자 수
 
-**Method**: `GET` · **URI**: `/api/links/{linkId}/stats/daily` · **액세스 토큰**: 필요
+Method: `GET` · URI: `/api/links/{linkId}/stats/daily` · 액세스 토큰: 필요
 
-**Query**: `from`, `to` (YYYY-MM-DD)
+| key | 설명 | 타입 | 필수 | Nullable |
+|---|---|---|---|---|
+| linkId | 조회할 링크 ID (path variable) | String | O | X |
+| from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
+| to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
 
 **Response — 200 OK**
 ```json
