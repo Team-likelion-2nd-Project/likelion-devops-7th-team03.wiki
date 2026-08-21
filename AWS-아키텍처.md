@@ -102,3 +102,8 @@
 - S3 Cross-Region Replication (스냅샷/로그)
 - Route 53 Health Check 기반 Failover 라우팅 (2차 리전 스탠바이 구성 후 적용)
 - RTO/RPO 목표치는 추후 정의 예정
+
+
+[AWS_v14.md](https://github.com/user-attachments/files/31287488/AWS_v14.md)
+
+[link_shortener_aws_architecture_v14.drawio](https://github.com/user-attachments/files/31287486/link_shortener_aws_architecture_v14.drawio)
