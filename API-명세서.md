@@ -314,7 +314,7 @@ Response — 200 OK
  
 ---
  
-### 3-5. 기타 분포 조회 (디바이스 · 지역)
+### 3-5. 기타 분포 조회 (디바이스)
 Method: `GET` · URI: `/api/links/{linkId}/stats/breakdown` · 액세스 토큰: 필요
  
 | key | 설명 | 타입 | 필수 | Nullable |
