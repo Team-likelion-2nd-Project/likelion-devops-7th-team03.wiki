@@ -264,21 +264,27 @@ Response — 200 OK
 
 ### 3-3. 링크별 클릭/방문자 수 비교
 
-**Method**: `GET` · **URI**: `/api/v1/links/stats/compare` · **액세스 토큰**: 필수
+Method: GET · URI: /api/links/stats/compare · 액세스 토큰: 필요
 
-```json
-{
-  "code": 200,
-  "data": { "comparison": [
-    { "linkId": "550e8400-...440001", "slug": "my-link", "clicks": 3420, "visitors": 2810 }
-  ]},
-  "message": "링크별 비교 조회 성공"
-}
-```
+Query: linkIds (여러 개), from, to
+
+Response — 200 OK
+
+[
+  {
+    "linkId": "550e8400-...440001",
+    "slug": "my-link",
+    "title": "블로그",
+    "totalClicks": 3420,
+    "sumOfDailyVisitors": 2810,
+    "peakDailyClicks": 340
+  }
+]
 
 ### 3-4. 유입 경로 분석
 
 Method: GET · URI: /api/links/{linkId}/stats/referrers · 액세스 토큰: 필요
+
 Query: from, to
 
 Response — 200 OK
