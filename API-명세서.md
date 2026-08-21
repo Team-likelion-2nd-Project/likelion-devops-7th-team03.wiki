@@ -224,17 +224,16 @@ Location: https://example.com/target-url
 
 ### 3-1. 기간별 클릭/방문자 수
 
-Method: `GET` · URI: `/api/links/{linkId}/stats/daily` · 액세스 토큰: 필요
+<html>
+<body>
+<!--StartFragment--><h3 dir="ltr">3-1. 기간별 클릭/방문자 수</h3><p dir="ltr">Method: <code>GET</code> · URI: <code>/api/links/{linkId}/stats/daily</code> · 액세스 토큰: 필요</p><div dir="ltr" style="">
+key | 설명 | 타입 | 필수 | Nullable
+-- | -- | -- | -- | --
+linkId | 조회할 링크 ID (path variable) | String | O | X
+from | 조회 시작일 | Date (YYYY-MM-DD) | O | X
+to | 조회 종료일 | Date (YYYY-MM-DD) | O | X
 
-| key | 설명 | 타입 | 필수 | Nullable |
-|---|---|---|---|---|
-| linkId | 조회할 링크 ID (path variable) | String | O | X |
-| from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
-| to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
-
-**Response — 200 OK**
-```json
-{
+</div><p dir="ltr">Response — 200 OK</p><div style=""><div><div style=""><pre>{
   "daily": [
     { "date": "2026-07-01", "clickCount": 120, "visitorCount": 98 }
   ],
@@ -245,7 +244,9 @@ Method: `GET` · URI: `/api/links/{linkId}/stats/daily` · 액세스 토큰: 필
     "peakClicks": 340,
     "activeDays": 28
   }
-}
+}</pre></div><div><div></div></div></div></div><hr style=""><h3 dir="ltr"></h3><!--EndFragment-->
+</body>
+</html>
 
 ### 3-2. 기간별 클릭수/방문자수 조회 (interval 지정)
 
