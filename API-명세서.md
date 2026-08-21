@@ -220,20 +220,18 @@ Location: https://example.com/target-url
 
 ---
 
-## 3. 통계 (구현 중 — Notion 초안)
-
+## 3. 통계
+ 
 ### 3-1. 기간별 클릭/방문자 수
-
 Method: `GET` · URI: `/api/links/{linkId}/stats/daily` · 액세스 토큰: 필요
-
+ 
 | key | 설명 | 타입 | 필수 | Nullable |
 |---|---|---|---|---|
 | linkId | 조회할 링크 ID (path variable) | String | O | X |
 | from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
 | to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
-
+ 
 Response — 200 OK
-
 ```json
 {
   "daily": [
@@ -248,20 +246,19 @@ Response — 200 OK
   }
 }
 ```
-
+ 
 ---
+ 
 ### 3-2. 링크별 클릭/방문자 수 비교
-
 Method: `GET` · URI: `/api/links/stats/compare` · 액세스 토큰: 필요
-
+ 
 | key | 설명 | 타입 | 필수 | Nullable |
 |---|---|---|---|---|
 | linkIds | 비교할 링크 ID 목록 | List\<String\> | O | X |
 | from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
 | to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
-
+ 
 Response — 200 OK
-
 ```json
 [
   {
@@ -274,46 +271,89 @@ Response — 200 OK
   }
 ]
 ```
-
+ 
 ---
-
-### 3-3. 링크별 클릭/방문자 수 비교
-
+ 
 ### 3-3. 유입 경로 분석
-
 Method: `GET` · URI: `/api/links/{linkId}/stats/referrers` · 액세스 토큰: 필요
-
+ 
 | key | 설명 | 타입 | 필수 | Nullable |
 |---|---|---|---|---|
 | linkId | 조회할 링크 ID (path variable) | String | O | X |
 | from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
 | to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
-
+ 
 Response — 200 OK
-
 ```json
 [
   { "referrerCategory": "INSTAGRAM", "clickCount": 1200, "percentage": 35.1 }
 ]
 ```
-
+ 
+---
+ 
 ### 3-4. 일별 증감률 조회
-
-**Method**: `GET` · **URI**: `/api/v1/links/{linkId}/stats/daily-change` · **액세스 토큰**: 필수
-
+Method: `GET` · URI: `/api/links/{linkId}/stats/daily-change` · 액세스 토큰: 필요
+ 
+| key | 설명 | 타입 | 필수 | Nullable |
+|---|---|---|---|---|
+| linkId | 조회할 링크 ID (path variable) | String | O | X |
+| baseDate | 기준일 (미지정 시 어제(KST)) | Date (YYYY-MM-DD) | X | O |
+ 
+기준: base(baseDate, 기본값 어제) vs previous(그 전날) — 오늘 값은 배치 전이라 미확정이므로 비교에서 제외.
+ 
+Response — 200 OK
 ```json
 {
-  "code": 200,
-  "data": {
-    "linkId": "550e8400-e29b-41d4-a716-446655440001",
-    "baseDate": "2026-07-28",
-    "clicks": { "today": 145, "yesterday": 120, "changeRate": 20.8 },
-    "visitors": { "today": 110, "yesterday": 98, "changeRate": 12.2 }
-  },
-  "message": "일별 증감률 조회 성공"
+  "linkId": "550e8400-e29b-41d4-a716-446655440001",
+  "baseDate": "2026-07-28",
+  "clicks": { "base": 145, "previous": 120, "changeRate": 20.8 },
+  "visitors": { "base": 110, "previous": 98, "changeRate": 12.2 }
 }
 ```
-
-### 3-5. 기타 (미정)
-
-Notion 원본에 제목/내용 미정인 엔드포인트 초안 몇 개 남아있음 (카테고리: 통계 등). 담당자 확정 시 채울 것.
+ 
+---
+ 
+### 3-5. 기타 분포 조회 (디바이스 · 지역)
+Method: `GET` · URI: `/api/links/{linkId}/stats/breakdown` · 액세스 토큰: 필요
+ 
+| key | 설명 | 타입 | 필수 | Nullable |
+|---|---|---|---|---|
+| linkId | 조회할 링크 ID (path variable) | String | O | X |
+| type | `DEVICE` 또는 `REGION` | String | O | X |
+| from | 조회 시작일 | Date (YYYY-MM-DD) | O | X |
+| to | 조회 종료일 | Date (YYYY-MM-DD) | O | X |
+ 
+유입경로(REFERRER)는 3-3 API를 따로 씀. 이 API는 DEVICE/REGION 전용.
+ 
+Response — 200 OK
+```json
+{
+  "linkId": "550e8400-e29b-41d4-a716-446655440001",
+  "dimensionType": "DEVICE",
+  "breakdown": [
+    { "value": "MOBILE", "clickCount": 1200, "percentage": 62.5 },
+    { "value": "DESKTOP", "clickCount": 720, "percentage": 37.5 }
+  ]
+}
+```
+ 
+---
+ 
+### 3-6. 실시간 통계 조회
+Method: `GET` · URI: `/api/links/{linkId}/stats/realtime` · 액세스 토큰: 필요
+ 
+| key | 설명 | 타입 | 필수 | Nullable |
+|---|---|---|---|---|
+| linkId | 조회할 링크 ID (path variable) | String | O | X |
+ 
+오늘(KST) 잠정 클릭·UV를 Redis에서 즉시 조회한다. UV는 HyperLogLog 근사치이며, 배치가 도는 익일 이전까지는 `link_daily_stats`(3-1)의 확정치와 별개의 잠정값이다.
+ 
+Response — 200 OK
+```json
+{
+  "linkId": "550e8400-e29b-41d4-a716-446655440001",
+  "realtimeClickCount": 6,
+  "realtimeUniqueVisitorCount": 2
+}
+```
