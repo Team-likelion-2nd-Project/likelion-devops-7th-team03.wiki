@@ -8,8 +8,6 @@
 - 서비스별 워크플로: `.github/workflows/ci-management.yml`, `ci-redirect.yml` (예정)
 - 검증 항목: (compile / test / lint 등)
 ## 1. 개요 및 파이프라인 구성
-
-## 1. 개요 및 파이프라인 구성
  
 본 프로젝트는 모노레포 구조에서 변경된 경로(paths)에 따라 필요한 빌드·테스트 및 배포 작업만 독립적으로 수행하도록 GitHub Actions 워크플로우가 구성되어 있습니다.
  
