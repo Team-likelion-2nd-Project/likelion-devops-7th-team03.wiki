@@ -1,6 +1,6 @@
 # 📑 목차
 1. [공통 규칙](#1-공통-규칙)
-2. [사용자 관리](#2-사용자-관리)
+2. [사용자 인증 및 관리](#2-사용자-인증-및-관리)
 3. [링크 관리](#3-링크-관리)
 4. [통계 조회](#4-통계-조회)
 5. [링크 리다이렉트](#5-링크-리다이렉트)
@@ -9,12 +9,19 @@
 
 # 1. 공통 규칙
 
-## 1.1 개요
-* **Base URL:** `https://{domain}/api`
-* **Content-Type:** `application/json`
-* **인증(Auth):** `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
+## 1-1. 개요
 
-### 1.2 공통 성공 응답 형식
+항목 | 내용
+-- | --
+Base URL | https://{domain}/api
+Protocol | HTTPS
+Content-Type | application/json
+Character Set | UTF-8
+Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
+
+---
+
+## 1-2. 공통 성공 응답 형식
 
 모든 성공 응답은 아래 JSON 구조를 따릅니다.
 
@@ -33,7 +40,9 @@
 | `data` | Object / Array / null | O | API별 응답 데이터 |
 | `message` | String | O | 성공 결과 메시지 |
 
-## 1.3 공통 오류 응답 형식
+---
+
+## 1-3. 공통 오류 응답 형식
 
 모든 오류 발생 시 아래 JSON 구조를 반환합니다.
 
@@ -56,7 +65,9 @@
 | `error.message` | String | O | 사용자에게 표시할 오류 메시지 |
 | `error.details` | Object | O | 오류 원인에 대한 추가 정보 (없을 경우 빈 객체 `{}`) |
 
-## 1.4 전체 오류 코드
+---
+
+## 1-4. 전체 오류 코드
 | 카테고리 | HTTP | `error.type` | 설명 |
 |:---:|:---:|---|---|
 | 🌐 **공통** | `400` | `INVALID_REQUEST` | 필수 파라미터 누락, 타입/포맷/길이 오류, 날짜 포맷 오류 등 |
@@ -70,6 +81,8 @@
 | | `400` | `LINK_LIMIT_EXCEEDED`| 사용자당 생성 가능한 최대 링크 개수(기본 100개) 초과 |
 | | `403` | `NOT_LINK_OWNER` | 본인이 생성하지 않은 링크에 대한 접근/수정/삭제/통계 조회 시도 |
 | | `404` | `LINK_NOT_FOUND` | 요청한 링크가 존재하지 않거나 이미 삭제(Soft Delete)된 상태 |
+
+---
 
 # 2. 사용자 인증 및 관리
 
@@ -130,7 +143,7 @@
 
 ---
 
-### 2-2. 토큰 재발급
+## 2-2. 토큰 재발급
 * **설명:** Refresh Token을 이용한 Access Token 재발급
 * **Signature:** `POST` /auth/reissue
 * **Auth:** `None` (Refresh Token 자체가 인증 수단)
@@ -229,7 +242,6 @@
 | `data.totalLinks` | Integer | 사용자가 생성한 활성 링크 개수 |
 | `data.createdAt` | DateTime | 최초 가입 시각 (UTC) |
 
-
 ---
 
 # 3. 링크 관리
@@ -298,6 +310,7 @@
 * **최대 만료 기간:** 3년
 * **Slug 생성:** 랜덤 Base62 7자리 (기존 slug와 충돌 시 자동 재시도)
 
+---
 
 ## 3-2. 링크 목록 조회
 * **설명:** 인증된 사용자가 본인의 링크 목록을 페이지 단위로 조회한다.
@@ -384,6 +397,8 @@
 * **만료된 링크:** 삭제되지 않았다면 목록에 포함됩니다. (`expiresAt`으로 만료 여부 클라이언트에서 판단)
 * **정렬 기준:** 최신순 정렬 (`createdAt DESC`, 동일 시각일 경우 내부 `id DESC`)
 
+---
+
 ## 3.3 단축 링크 수정
 * **설명:** 인증된 사용자가 본인 링크의 속성을 수정한다.
 * **Signature:** `PATCH` /links/{linkId}
@@ -457,6 +472,7 @@
 * **접근 권한:** 본인 소유의 활성화된(`isVisible=true`) 링크만 수정할 수 있습니다.
 * **만료된 링크 수정:** 만료된 링크도 수정 가능하며, `expiresAt`을 미래로 변경할 경우 **다시 유효한 링크로 활성화**됩니다.
 
+---
 
 ## 3.4 단축 링크 삭제
 * **설명:** 인증된 사용자가 본인 링크를 삭제한다.
@@ -502,6 +518,8 @@
 * **할당량(Quota) 복구:** 삭제된 링크는 사용자당 생성 가능한 링크 최대 개수(기본 100개) 제한 카운트에서 제외됩니다.
 * **목록 및 수정 제외:** 삭제 처리된 링크는 이후 '내 링크 목록 조회' 및 '링크 수정' 시 노출되거나 접근할 수 없습니다.
 * **통계 데이터 보존:** 링크가 삭제되더라도 해당 링크와 연결된 기존 클릭 및 통계 데이터는 삭제되지 않고 그대로 보존됩니다.
+
+---
 
 # 4. 통계 조회
 
@@ -550,7 +568,7 @@
 ## 4-2. 링크별 클릭/방문자 수 비교
 
 * **설명:** 여러 링크의 특정 기간 내 통계 수치를 비교 조회
-* **Signature:** `GET` /api/links/stats/compare
+* **Signature:** `GET` /links/stats/compare
 * **Auth:** `Required`
 
 ### Request
@@ -588,7 +606,7 @@
 ## 4-3. 유입 경로 분석
 
 * **설명:** 링크 클릭을 유발한 유입 경로(Referrer) 카테고리별 통계
-* **Signature:** `GET` /api/links/{linkId}/stats/referrers
+* **Signature:** `GET` /links/{linkId}/stats/referrers
 * **Auth:** `Required`
 
 ### Request
@@ -613,7 +631,7 @@
 ## 4-4. 일별 증감률 조회
 
 * **설명:** 기준일과 그 전날의 클릭/방문자 수를 비교하여 증감률 반환
-* **Signature:** `GET` /api/links/{linkId}/stats/daily-change
+* **Signature:** `GET` /links/{linkId}/stats/daily-change
 * **Auth:** `Required`
 
 ### Request
@@ -651,7 +669,7 @@
 ## 4-5. 기타 분포 조회 (디바이스/지역)
 
 * **설명:** 디바이스 또는 지역(Region) 기준의 통계 분포 조회
-* **Signature:** `GET` /api/links/{linkId}/stats/breakdown
+* **Signature:** `GET` /links/{linkId}/stats/breakdown
 * **Auth:** `Required`
 
 ### Request
@@ -688,7 +706,7 @@
 ## 4-6. 실시간 통계 조회
 
 * **설명:** 오늘(KST) 기준 잠정 클릭 수 및 방문자 수(UV) 실시간 조회
-* **Signature:** `GET` /api/links/{linkId}/stats/realtime
+* **Signature:** `GET` /links/{linkId}/stats/realtime
 * **Auth:** `Required`
 
 ### Request
@@ -716,6 +734,7 @@
 * UV(Unique Visitor)는 **HyperLogLog**를 이용한 근사치입니다.
 * 배치 작업이 도는 익일 자정 이전까지는 4-1 API의 일별 확정 통계와 별개인 '잠정값'으로 취급됩니다.
 
+---
 
 # 5. 링크 리다이렉트
 
