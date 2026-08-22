@@ -91,7 +91,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `POST` /auth/kakao/login
 * **Auth:** `None`
 
-### Request
+📥 **Request**
 
 * **Body**
 ```json
@@ -105,7 +105,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | --- | --- | --- | --- |
 | `code` | String | O | 카카오 인가 서버가 발급한 인가코드 |
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -130,14 +130,14 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `data.nickname` | String | 사용자 닉네임 |
 | `data.isNewUser` | Boolean | 신규 가입(최초 로그인) 여부 |
 
-### Errors
+🚨 **Errors**
 
 | HTTP Status | `error.type` | 발생 조건 |
 | --- | --- | --- |
 | `400` | `KAKAO_AUTH_FAILED` | 인가코드 만료/재사용 등 카카오 API 호출 실패 |
 | `401` | `INVALID_KAKAO_TOKEN` | 인가코드 또는 카카오 토큰 검증 실패 |
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * 클라이언트는 카카오 액세스 토큰을 직접 다루지 않으며, 서버(`KakaoOAuthClient`)가 전달받은 인가코드로 카카오와 통신하여 처리합니다.
 
@@ -148,7 +148,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `POST` /auth/reissue
 * **Auth:** `None` (Refresh Token 자체가 인증 수단)
 
-### Request
+📥 **Request**
 
 * **Body**
 
@@ -159,7 +159,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 ```
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -173,7 +173,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 ```
 
-### Errors
+🚨 **Errors**
 
 | HTTP Status | `error.type` | 발생 조건 |
 | --- | --- | --- |
@@ -187,11 +187,11 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `POST` /auth/logout
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Body:** 없음
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -202,7 +202,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 ```
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * 로그아웃 시 서버에 저장된 Refresh Token 해시가 삭제됩니다.
 * Access Token(JWT)은 Stateless 특성상 로그아웃 후에도 자연 만료(기본 30분) 전까지는 유효할 수 있습니다.
@@ -215,11 +215,11 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /users/me
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Body:** 없음
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -251,7 +251,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `POST` /links
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Body**
 ```json
@@ -268,7 +268,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `expiresAt` | DateTime | O | UTC ISO-8601 형식(`Z`). 현재보다 미래 시점이어야 하며 정책상 최대 기간(기본 3년) 이내 |
 | `title` | String | X | 링크 표시용 제목, 최대 100자                                         |
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -295,7 +295,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `data.createdAt` | DateTime | 생성 시각 (UTC) |
 | `data.expiresAt` | DateTime | 만료 시각 (UTC) |
 
-### Errors
+🚨 **Errors**
 
 | HTTP Status | `error.type` | 발생 조건 |
 | --- | --- | --- |
@@ -304,7 +304,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `400` | `LINK_LIMIT_EXCEEDED` | 사용자당 최대 링크 수(기본 100개) 초과 |
 | `401` | `UNAUTHORIZED` | 토큰 누락, 만료, 위조, 형식 오류 |
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * **링크 제한 개수:** 사용자당 최대 100개 (soft-delete된 링크는 카운트 제외, 만료된 링크는 포함)
 * **최대 만료 기간:** 3년
@@ -317,7 +317,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /links
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Query Params**
 
@@ -328,7 +328,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 * **Body:** 없음
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -384,14 +384,14 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 > 
 > ```
 
-### Errors
+🚨 **Errors**
 
 | HTTP Status | `error.type` | 발생 조건 |
 | --- | --- | --- |
 | `400` | `INVALID_REQUEST` | `page`가 음수이거나 `size`가 1 미만/100 초과인 경우 |
 | `401` | `UNAUTHORIZED` | 토큰 누락, 만료, 위조, 형식 오류 |
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * **조회 조건:** 본인 소유이며 활성화된(`isVisible=true`) 링크만 조회됩니다. 삭제된 링크는 제외됩니다.
 * **만료된 링크:** 삭제되지 않았다면 목록에 포함됩니다. (`expiresAt`으로 만료 여부 클라이언트에서 판단)
@@ -404,7 +404,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `PATCH` /links/{linkId}
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Path Variables**
 
@@ -430,7 +430,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `expiresAt` | DateTime | X | UTC ISO-8601 형식(`Z`). 현재보다 미래 시점, 정책 최대 기간 이내 (`null` 불가) |
 | `title` | String / null | X | 표시용 제목, 최대 100자 (제목 제거 시 `null` 전달) |
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -457,7 +457,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `data.createdAt` | DateTime | 최초 생성 시각 (UTC) |
 | `data.expiresAt` | DateTime | 수정된 만료 시각 (UTC) |
 
-### Errors
+🚨 **Errors**
 
 | HTTP Status | `error.type` | 발생 조건 |
 | --- | --- | --- |
@@ -467,7 +467,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `403` | `NOT_LINK_OWNER` | 본인이 생성한 링크가 아님 (`details`에 요청한 `linkId` 포함) |
 | `404` | `LINK_NOT_FOUND` | 해당하는 링크가 없거나 이미 삭제됨 |
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * **접근 권한:** 본인 소유의 활성화된(`isVisible=true`) 링크만 수정할 수 있습니다.
 * **만료된 링크 수정:** 만료된 링크도 수정 가능하며, `expiresAt`을 미래로 변경할 경우 **다시 유효한 링크로 활성화**됩니다.
@@ -479,7 +479,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `DELETE` /links/{linkId}
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Path Variables**
 
@@ -489,7 +489,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 * **Body:** 없음
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -504,7 +504,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | --- | --- | --- |
 | `data` | null | 삭제 API는 반환 데이터가 없으므로 `null` 반환 |
 
-### Errors
+🚨 **Errors**
 
 | HTTP Status | `error.type` | 발생 조건 |
 | --- | --- | --- |
@@ -512,7 +512,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `403` | `NOT_LINK_OWNER` | 본인이 생성한 링크가 아님 (`details`에 요청한 `linkId` 포함) |
 | `404` | `LINK_NOT_FOUND` | 해당하는 링크가 없거나 이미 삭제됨 |
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * **삭제 방식 (Soft Delete):** 실제 DB 데이터를 삭제하지 않고 `isVisible=false` 상태로 변경합니다.
 * **할당량(Quota) 복구:** 삭제된 링크는 사용자당 생성 가능한 링크 최대 개수(기본 100개) 제한 카운트에서 제외됩니다.
@@ -528,7 +528,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /api/links/{linkId}/stats/daily
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 * **Path Variables**
 
 | 이름 | 타입 | 필수 | 설명 |
@@ -542,7 +542,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `from` | Date | O | 조회 시작일 (`YYYY-MM-DD`) |
 | `to` | Date | O | 조회 종료일 (`YYYY-MM-DD`) |
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 ```json
 {
   "code": 200,
@@ -571,7 +571,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /links/stats/compare
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Query Params**
 
@@ -581,7 +581,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `from` | Date | O | 조회 시작일 (`YYYY-MM-DD`) |
 | `to` | Date | O | 조회 종료일 (`YYYY-MM-DD`) |
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -609,11 +609,11 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /links/{linkId}/stats/referrers
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Path Variables / Query Params** (4-1과 동일)
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -634,7 +634,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /links/{linkId}/stats/daily-change
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Path Variables / Query Params**
 
@@ -643,7 +643,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `linkId` | String | O | 조회할 링크 ID |
 | `baseDate` | Date | X | 기준일 (`YYYY-MM-DD`). 미지정 시 어제(KST)로 기본 설정 |
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -659,7 +659,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 ```
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * **비교 기준:** `base(기준일)` vs `previous(그 전날)`
 * 오늘(Today)의 데이터는 자정 배치 처리 전이므로, 확정 데이터 비교를 위해 조회 대상에서 제외됩니다.
@@ -672,7 +672,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /links/{linkId}/stats/breakdown
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Path Variables** (`linkId`)
 * **Query Params**
@@ -683,7 +683,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 | `from` | Date | O | 조회 시작일 (`YYYY-MM-DD`) |
 | `to` | Date | O | 조회 종료일 (`YYYY-MM-DD`) |
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -709,11 +709,11 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /links/{linkId}/stats/realtime
 * **Auth:** `Required`
 
-### Request
+📥 **Request**
 
 * **Path Variables** (`linkId`)
 
-### Response (200 OK)
+📤 **Response (200 OK)**
 
 ```json
 {
@@ -728,7 +728,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 ```
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 
 * Redis에서 실시간으로 집계된 데이터를 즉시 조회합니다.
 * UV(Unique Visitor)는 **HyperLogLog**를 이용한 근사치입니다.
@@ -745,7 +745,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 * **Signature:** `GET` /{slug}
 * **Auth:** `None`
 
-### Request
+📥 **Request**
 
 * **Path Variables**
 
@@ -755,7 +755,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 * **Body:** 없음
 
-### Response (302 Found)
+📤 **Response (302 Found)**
 > 리다이렉트 처리를 위해 **응답 본문(Body)은 반환하지 않으며**, 헤더 정보만 전달합니다.
 
 * **Headers**
@@ -767,7 +767,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 > **참고:** `Set-Cookie`의 `Secure` 속성은 서버 설정에 따라 HTTPS 환경에서 추가됩니다.
 
-### Errors
+🚨 **Errors**
 
 | HTTP Status | 발생 조건 |
 |:---:|---|
@@ -775,7 +775,7 @@ Auth | `Authorization: Bearer {Access_Token}` (인증 필요 API에 한함)
 
 > **참고:** 외부 공격이나 스크래핑을 방지하기 위해 링크 없음·삭제됨·만료됨 상태를 구분하지 않고, 모두 동일하게 응답 본문 없이 `404 Not Found`를 반환합니다.
 
-### 💡 비즈니스 로직 참고
+💡 **처리 규칙**
 * **유효성 검증:** `isVisible=true`이면서 만료일(`expiresAt`)이 현재 시각보다 미래인 경우에만 리다이렉트합니다. (현재 시각과 같아도 만료로 간주)
 * **캐시 처리 (성능 최적화):** Redis 캐시를 최우선으로 조회하며, Cache Miss 또는 만료된 캐시인 경우에만 DB를 조회합니다.
 * **통계 처리:** 유효한 링크로 판별된 경우에만 클릭 로그를 생성합니다. (실패한 요청은 로그를 남기지 않음)
