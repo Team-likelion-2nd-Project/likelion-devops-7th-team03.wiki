@@ -134,5 +134,4 @@ Redis(세션/블랙리스트) vs DB vs Stateless(저장 안 함), 세 가지를 
 - [ ] Kakao Developers 콘솔에 프로덕션 Redirect URI 등록 (HTTPS 필수 — 도메인/ACM 인증서 선행 필요, 미완료)
 - [ ] `JWT_SECRET`, `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET`, `DB_APP_PASSWORD`를 Kubernetes Secret으로 관리 (로컬 테스트값 재사용 금지)
 - [ ] CORS 허용 도메인을 프로덕션 프론트 URL로 명시 (`*` 금지)
-- [ ] `ClickEvent.java` 이슈 해결 (미해결 시 파드 부팅 자체가 실패)
 - [ ] RDS 엔드포인트로 `DB_HOST`/`DB_PORT` 전환, 보안그룹에서 EKS 인바운드 허용
