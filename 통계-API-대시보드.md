@@ -1,225 +1,179 @@
-# 통계 API & 배치 크론잡
+# 통계 API & 대시보드 (기간별/링크비교/유입경로 + 실시간 반영)
 
-> 관련 이슈: (링크 채워넣기)
-> 관련 PR: (브랜치명/PR 링크 채워넣기)
+> 관련 PR: [#153 통계 대시보드 오늘 데이터 실시간 반영 + 새로고침 버튼 추가](https://github.com/Team-likelion-2nd-Project/likelion-devops-7th-team03/pull/153)
+> 관련 파일: `StatsController.java`, `StatsService.java`, `LinkStats.jsx`
 
 ## 1. 개요
 
-Snipy 통계 기능은 실시간성이 필요한 지표와, 과거 시계열/집계가 필요한 지표를 서로 다른 경로로 제공한다.
+Snipy 대시보드의 링크별 통계 화면(`LinkStats.jsx`)에서 쓰는 3개 API를 담당했다.
 
-- **실시간 접속자 수**: Redis 기반 (KST 키 HyperLogLog + 클릭 카운터), 근사치·잠정 데이터
-- **디바이스/지역/유입경로 분포, 일별 증감률**: S3 → Athena → MySQL 배치 파이프라인을 거친 집계 데이터, 공식 통계의 단일 소스(source of truth)
+- **기간별 클릭/방문자 수 분포** — 지정 기간 내 하루 단위 클릭 수 / 순 방문자(UV) 수
+- **링크별 클릭/방문자 수 비교** — 여러 링크를 골라 기간 합계로 비교
+- **유입 경로 분석** — Referer 기반으로 어디서 유입됐는지 카테고리별 분포
 
-## 2. 흐름
+이 통계는 전부 **배치(Athena→RDS)로 확정된 값**을 기본으로 쓰는데, 배치가 "어제까지"만 채우기 때문에 "오늘" 값이 항상 0으로 보이는 문제가 있었다. 이걸 프론트 새로고침 버튼 + 오늘 하루만 Redis 실시간 값으로 대체하는 방식으로 고친 게 PR #153이다.
 
-**실시간 경로**
-
-```
-[클릭 이벤트] → redirect-service
-                    │
-                    ▼
-        Redis (KST 키 HyperLogLog + 클릭 카운터)
-                    │
-                    ▼
-        [실시간 접속자 수 API] ── Redis 직접 조회
-```
-
-**배치 경로**
+## 2. 흐름 (다이어그램/시퀀스)
 
 ```
-[클릭 이벤트] → Firehose (Direct PUT) → S3 (파티션: year/month/day)
-                                          │
-                                          ▼
-                    Athena 쿼리 (K8s CronJob에서 실행, 전일 파티션 대상)
-                    - is_bot = false 공통 필터
-                    - link_daily_stats용: click_count, visitor_count (COUNT DISTINCT visitor_id)
-                    - link_daily_dimension_stats용: referrer / device / region 각각 GROUP BY
-                                          │
-                                          ▼
-                     AthenaBatchRunner / AthenaQueryExecutor
-                                          │
-                                          ▼
-      DailyStatsUpsertRepository.upsertAll() → MySQL UPSERT
-      (link_daily_stats, link_daily_dimension_stats — UNIQUE KEY로 재실행 시 덮어쓰기)
-                                          │
-                                          ▼
-        [디바이스/지역/유입경로 분포 API] ── MySQL 조회
-        [일별 증감률 API] ── MySQL에서 당일 row와 전일 row를 API 서빙 시점에 비교 계산
-```
-
-> 증감률은 배치에서 계산하지 않는다. CronJob은 하루치 집계값만 `link_daily_stats`에 저장하고, 증감률은 API 서빙 시점에 전일 대비 계산한다.
-
-**시퀀스 다이어그램 — 배치 흐름**
-
-```mermaid
-sequenceDiagram
-    participant CJ as K8s CronJob
-    participant Runner as AthenaBatchRunner
-    participant Athena as Athena
-    participant S3 as S3 (click_events)
-    participant Repo as DailyStatsUpsertRepository
-    participant DB as MySQL
-
-    CJ->>Runner: 배치 Job 트리거 (KST 기준 매일)
-    Runner->>Athena: 쿼리 실행 (전일 파티션, is_bot=false)
-    Athena->>S3: 파티션 데이터 스캔
-    S3-->>Athena: 결과 반환
-    Athena-->>Runner: Paginator로 결과 스트리밍
-
-    loop 청크 단위 (예: 500~1000건)
-        Runner->>Repo: upsertAll(chunk)
-        Repo->>DB: executeBatch (ON DUPLICATE KEY UPDATE)
-        alt 정상
-            DB-->>Repo: 성공
-        else 실패 (재시도 가능한 오류)
-            Repo->>DB: 재시도 (최대 3회)
-            DB-->>Repo: 여전히 실패
-            Repo->>Repo: bisect로 chunk 재분할
-            Repo->>DB: 재분할된 chunk 재시도
-        else FK 위반 (link_id 없음)
-            Repo->>Repo: dead-letter 격리 (재시도 없이 skip)
-        end
-    end
-
-    Repo-->>Runner: 배치 완료 보고
-    Runner-->>CJ: Job 종료 (성공/일부 dead-letter)
-```
-
-**시퀀스 다이어그램 — API 조회 흐름**
-
-```mermaid
-sequenceDiagram
-    participant Client as 클라이언트
-    participant Ctrl as StatsController
-    participant Svc as StatsService
-    participant Redis as Redis
-    participant DB as MySQL
-
-    alt 실시간 접속자 수 (/realtime)
-        Client->>Ctrl: GET /{linkId}/stats/realtime
-        Ctrl->>Svc: getRealtimeStats(userId, linkId)
-        Svc->>Redis: 클릭 카운터 + HyperLogLog(UV) 조회
-        Redis-->>Svc: 잠정 클릭수 / UV 근사치
-        Svc-->>Ctrl: RealtimeStats
-        Ctrl-->>Client: 200 OK
-    else 일별 증감률 (/daily-change)
-        Client->>Ctrl: GET /{linkId}/stats/daily-change
-        Ctrl->>Svc: getDailyChange(userId, linkId, baseDate)
-        Svc->>DB: 당일 row 조회 (link_daily_stats)
-        Svc->>DB: 전일 row 조회 (link_daily_stats)
-        DB-->>Svc: 당일/전일 값
-        Svc->>Svc: 증감률 계산 (서빙 시점)
-        Svc-->>Ctrl: DailyChangeResponse
-        Ctrl-->>Client: 200 OK
-    else 기타 분포 (/breakdown)
-        Client->>Ctrl: GET /{linkId}/stats/breakdown?type=DEVICE
-        Ctrl->>Ctrl: type → DimensionType enum 변환
-        Ctrl->>Svc: getBreakdown(userId, linkId, type, from, to)
-        Svc->>DB: link_daily_dimension_stats 조회
-        DB-->>Svc: 분포 데이터
-        Svc-->>Ctrl: DimensionBreakdownResponse
-        Ctrl-->>Client: 200 OK
-    end
+사용자 (LinkStats.jsx)
+   │  GET /api/links/{linkId}/stats/daily?from&to
+   │  GET /api/links/stats/compare?linkIds&from&to
+   │  GET /api/links/{linkId}/stats/referrers?from&to
+   ▼
+StatsController → StatsService
+   │
+   ├─ link_daily_stats / link_daily_dimension_stats (RDS, Athena 배치가 새벽에 채움 — 어제까지만 확정)
+   │
+   └─ (daily API만) 오늘 날짜 한 줄은 RDS 대신 Redis에서 실시간으로 대체
+        stats:{today}:link:{linkId}:clicks   (INCR)
+        stats:{today}:link:{linkId}:uv       (HyperLogLog, PFADD)
+   ▼
+JSON 응답 → Recharts로 그래프 렌더링
 ```
 
 ## 3. 도메인 모델
 
-### link_daily_stats — 일별 통계 집계
+### link_daily_stats (기존 테이블, 담당 API가 조회)
 
-클릭 로그 파이프라인(Athena 집계 결과)을 일 단위로 저장하는 테이블. 기간별 조회, 일별 증감률, 링크별 비교 API는 모두 이 테이블만으로 처리하고 대용량 원본 로그(click_events)는 직접 조회하지 않는다.
+| 컬럼 | 타입 | 비고 |
+|---|---|---|
+| id | BIGINT | 집계 row PK |
+| link_id | BIGINT | `links.id` FK |
+| stat_date | DATE | 집계 기준일 |
+| click_count | INT | 해당일 클릭 수 |
+| visitor_count | INT | 해당일 순 방문자 수(UV) |
 
-| 컬럼명 | 타입 | 제약조건 | 기본값 | 설명 |
-| --- | --- | --- | --- | --- |
-| id | BIGINT | PK AUTO_INCREMENT | - | 집계 row ID |
-| link_id | BIGINT | NOT NULL, FK(links.id) | - | 집계 대상 링크 |
-| stat_date | DATE | NOT NULL | - | 집계 기준일 |
-| click_count | INT | NOT NULL | 0 | 해당일 클릭 수 |
-| visitor_count | INT | NOT NULL | 0 | 해당일 순 방문자 수(UV) |
+`UNIQUE(link_id, stat_date)` — 배치가 같은 날짜를 재집계해도 UPSERT로 덮어씀.
 
-- `UNIQUE KEY uq_link_date (link_id, stat_date)` — 재실행 시 UPSERT 대상 키
-- `CHECK (click_count >= 0)`, `CHECK (visitor_count >= 0)`
-- `INDEX idx_daily_stats_link_date (link_id, stat_date)`
+### link_daily_dimension_stats (유입경로/디바이스/지역 공용 테이블)
 
-### link_daily_dimension_stats — 일별 차원 통계 집계
+| 컬럼 | 타입 | 비고 |
+|---|---|---|
+| link_id | BIGINT | `links.id` FK |
+| stat_date | DATE | 집계 기준일(KST) |
+| dimension_type | VARCHAR(20) | `REFERRER` / `DEVICE` / `REGION` |
+| dimension_value | VARCHAR(100) | 값 자체가 NULL이면 `UNKNOWN`, REGION은 상위 N개 외 `ETC` |
+| click_count | INT | 해당 차원 값의 클릭 수 |
 
-유입경로/디바이스/지역처럼 하루에 여러 값이 나오는 통계를 일 단위로 집계.
-
-| 컬럼명 | 타입 | 제약조건 | 기본값 | 설명 |
-| --- | --- | --- | --- | --- |
-| id | BIGINT | PK AUTO_INCREMENT | - | 집계 row ID |
-| link_id | BIGINT | NOT NULL, FK(links.id) | - | 집계 대상 링크 |
-| stat_date | DATE | NOT NULL | - | 집계 기준일 |
-| dimension_type | VARCHAR(20) | NOT NULL | - | referrer / device / region |
-| dimension_value | VARCHAR(100) | NOT NULL | - | 예: instagram, mobile, seoul |
-| click_count | INT | NOT NULL | 0 | 해당일·해당 값의 클릭 수 |
-
-- `UNIQUE KEY uq_dim (link_id, stat_date, dimension_type, dimension_value)`
-- `CHECK (click_count >= 0)`
+세 종류(유입경로/디바이스/지역)가 스키마가 완전히 동일해서 테이블 하나로 합치고 `dimension_type`으로 구분한다 — 유입경로 API(`/stats/referrers`)는 이 테이블에서 `dimension_type='REFERRER'`만 걸러서 쓴다.
 
 ## 4. API 엔드포인트
 
-베이스 경로: `/api/links` (전 엔드포인트 `@CurrentUser` 인증 필요)
+### 4-1. 기간별 클릭/방문자 수
 
-| Method | URI | 설명 | 파라미터 | 데이터 소스 |
-| --- | --- | --- | --- | --- |
-| GET | `/{linkId}/stats/daily` | 기간별 일별 클릭/UV 조회 | `from`, `to` (ISO DATE) | `link_daily_stats` |
-| GET | `/stats/compare` | 여러 링크 통계 비교 | `linkIds`(다중), `from`, `to` | `link_daily_stats` |
-| GET | `/{linkId}/stats/referrers` | 유입경로별 기간 통계 | `from`, `to` | `link_daily_dimension_stats` (referrer) |
-| GET | `/{linkId}/stats/daily-change` | 일별 증감률 (FR-004-2) | `baseDate` (선택, 미지정 시 전일=KST 기준) | `link_daily_stats`, API 서빙 시점 계산 |
-| GET | `/{linkId}/stats/breakdown` | 기타 분포 — 디바이스/지역 (FR-004-5) | `type`(`DEVICE`\|`REGION`), `from`, `to` | `link_daily_dimension_stats` |
-| GET | `/{linkId}/stats/realtime` | 오늘(KST) 잠정 클릭/UV | - | Redis (UV는 HyperLogLog 근사치) |
+`GET /api/links/{linkId}/stats/daily?from=YYYY-MM-DD&to=YYYY-MM-DD` — 인증 필요
 
-- `breakdown`의 `type`은 컨트롤러에서 `String` → `LinkDailyDimensionStat.DimensionType` enum으로 변환(`valueOf(type.toUpperCase())`). 잘못된 값이 들어오면 `IllegalArgumentException` → 별도 예외 처리 여부 확인 필요.
-- `realtime`은 DB를 전혀 타지 않고 Redis만 조회 — 응답에 "잠정치"임을 명시(`realtimeUniqueVisitorCount`는 HLL 근사치).
+```json
+{
+  "daily": [
+    { "date": "2026-07-01", "clickCount": 120, "visitorCount": 98 }
+  ],
+  "summary": {
+    "totalClicks": 3420,
+    "sumOfDailyVisitors": 2810,
+    "avgDailyClicks": 122.1,
+    "peakClicks": 340,
+    "activeDays": 28
+  }
+}
+```
+
+### 4-2. 링크별 클릭/방문자 수 비교
+
+`GET /api/links/stats/compare?linkIds=<id1>,<id2>&from=...&to=...` — 인증 필요
+
+```json
+[
+  { "linkId": "550e8400-...", "slug": "my-link", "title": "블로그", "totalClicks": 3420, "sumOfDailyVisitors": 2810, "peakDailyClicks": 340 }
+]
+```
+
+### 4-3. 유입 경로 분석
+
+`GET /api/links/{linkId}/stats/referrers?from=...&to=...` — 인증 필요
+
+```json
+[
+  { "referrerCategory": "INSTAGRAM", "clickCount": 1200, "percentage": 35.1 }
+]
+```
+
+### 공통 에러
+
+| 상황 | HTTP Status | 비고 |
+|---|---|---|
+| 토큰 없음/만료 | 401 | `UNAUTHORIZED` |
+| 존재하지 않거나 본인 소유 아닌 링크 | 400 | `INVALID_REQUEST` (403이 아니라 400 — 존재 여부와 소유권 여부를 구분해서 노출하지 않음) |
 
 ## 5. 완료 조건 검증
 
-- ✅ 일별 통계(`/stats/daily`) 기간(`from`~`to`) 조회 정상 확인
-- ✅ 링크 비교(`/stats/compare`) 여러 링크 동시 조회 정상 확인
-- ✅ 유입경로 조회(`/stats/referrers`) 정상 확인
-- ✅ **일별 증감률 (FR-004-2)** — `baseDate` 미지정 시 전일(KST) 기준 자동 계산 포함 정상 확인
-- ✅ **기타 분포 — 디바이스/지역 (FR-004-5)** — `type=DEVICE|REGION` 정상 확인.
-- ✅ 실시간 접속자 수(`/stats/realtime`) 정상 확인
-- ⚠️ **공통** — 인증된 사용자 소유 링크만 조회 가능
-
-배치(K8s CronJob) → MySQL 적재 → API 조회까지 엔드투엔드로 정상 동작 확인 완료 
+- ✅ 기간(from/to) 지정해서 하루 단위 클릭/UV 추이 조회 가능
+- ✅ 여러 링크 동시 비교 가능 (요청 1회로 처리, N+1 안 남)
+- ✅ 유입경로 카테고리(인스타/네이버/구글/직접유입/기타)별 분포 조회 가능
+- ✅ (PR #153) "오늘" 클릭 수가 0으로 안 보이고 실시간 값으로 대체됨
+- ✅ (PR #153) 새로고침 버튼으로 전체 페이지 리로드 없이 최신화 가능
 
 ## 6. 설계 결정 & 트레이드오프
 
-### K8s CronJob vs Spring Batch 프레임워크
+### 왜 날짜 범위를 path가 아닌 query parameter로 뒀나
 
-| 비교 항목 | 현재 방식 (K8s CronJob + 경량 커스텀) | Spring Batch 프레임워크 도입 시 |
-| --- | --- | --- |
-| 인프라 의존성 | 없음 (MySQL에 애플리케이션 테이블만 필요) | 높음 (메타 테이블 8~9개 생성 및 DDL 관리 필수) |
-| 컨테이너 기동 시간 | 빠름 (1~2초 내 기동) | Job/Step 빈 등록·메타테이블 스키마 검증까지 얹히면 체감 지연 발생 |
-| 멱등성 / 재시도 | K8s 레벨 제어 (실패 시 Pod 재시작 + `ON DUPLICATE KEY UPDATE`) | 프레임워크 레벨 제어 (JobExecution 재실행 상태 관리) |
-| 유지보수 / 코드 복잡도 | 단순함 (Runner, Executor, Repo 3개로 흐름 한눈에 파악) | 높음 (Reader/Processor/Writer/JobConfig 등 보일러플레이트 급증) |
+프론트가 7일/14일/30일 버튼으로 범위를 자유롭게 바꾸는데, path variable로 고정하면 라우팅 조합이 불필요하게 늘어난다. `from`/`to`를 `LocalDate`로 직접 바인딩(`@DateTimeFormat(iso = DATE)`)해서 컨트롤러 레벨 검증 로직을 없앴다.
 
-프로젝트 규모(단일 배치 흐름, 팀 인원 4명, 스프린트 기한)에서 Spring Batch 메타인프라 관리 비용이 얻는 이득(재시작 상태 관리, 표준화)보다 크다고 판단해 경량 커스텀 구조를 채택.
+### 왜 링크 비교를 `linkIds` 리스트 하나로 받았나
 
-### 증감률을 배치가 아닌 API 서빙 시점에 계산
+링크 N개 비교 시 요청을 N번 보내는 대신 한 번으로 처리한다. 클라이언트 병렬 요청보다 서버에서 `IN` 절 하나로 묶는 게 DB 커넥션 풀 부담도 적다.
 
-배치는 하루치 집계값(click_count, visitor_count)만 `link_daily_stats`에 저장하고, 증감률 자체는 저장하지 않는다. 배치를 멱등하게(재실행해도 같은 결과) 유지하려면 파생값을 저장하지 않는 편이 안전하고, 증감률 계산 로직 변경 시 과거 배치를 재실행할 필요 없이 API 레이어만 고치면 되는 이점이 있다.
+### 왜 원본 Referer URL 대신 카테고리로 저장했나  
 
-### Firehose Direct PUT (Kinesis 대체)
-### visitor_id UUID 쿠키 (IP 기반 대체)
-### language 필드 country subtag → 지역 임시 프록시
+원본 Referer는 쿼리스트링까지 포함해 카디널리티가 무한대로 늘어나 GROUP BY 비용이 커지고, URL 안에 개인정보(로그인 세션 등)가 섞여 들어올 위험도 있다. 클릭이 들어오는 시점에 `DIRECT`/`INSTAGRAM`/`NAVER`/`GOOGLE`/`ETC`로 정규화해서 그 카테고리만 저장하는 게 저장/집계 양쪽에 안전하다.
 
-*(위 세 항목은 기존에 결정된 내용 — 필요하면 근거만 요약해서 채우기)*
+### 오늘 하루만 Redis로 대체한 이유 (배치를 하루 더 당기지 않은 이유)
+
+배치를 "오늘까지" 포함해서 돌리면(=하루 중간에 재집계) 완결되지 않은 하루를 부분 집계한 값이 확정 데이터인 것처럼 저장돼버린다. 그날이 끝나기 전까지는 Redis(빠르고 근사치인 실시간 값)로만 보여주고, 확정 값은 다음날 새벽 배치가 그 날짜를 통째로 재집계해서 채우는 쪽이 "확정 데이터의 정확성"과 "오늘 값이 0으로 안 보이는 것" 둘 다 만족시킨다.
 
 ## 7. 트러블슈팅
 
-### 배치 upsert 시 OOM (Java heap space)
+### 디바이스/지역 분포가 전부 UNKNOWN + 봇 클릭이 실시간 통계에 섞임
 
-- **증상**: management-service 기동 과정에서 `Application run failed`, `DailyStatsUpsertRepository.upsertAll` 실행 중 `java.lang.OutOfMemoryError: Java heap space` 발생. 스택트레이스상 `NamedParameterJdbcTemplate.batchUpdate` → `JdbcTemplate.batchUpdate` → `executeBatchWithMultiValuesClause` 단계에서 힙 고갈.
-- **원인**: Athena 집계 결과(전체 링크 × dimension_type × dimension_value 조합까지 포함하면 row 수가 꽤 늘어남)를 청킹 없이 한 번의 `executeBatch()` 호출로 통째로 밀어넣는 구조였던 것으로 보임. MySQL 커넥터가 멀티밸류 INSERT SQL을 준비하는 과정(`executeBatchWithMultiValuesClause`)에서 배치 전체를 한 번에 문자열/파라미터로 구성하려다 힙을 다 소모.
-- **해결**: 배치 upsert를 일정 건수 단위로 나눠서 여러 번 `executeBatch`를 호출하도록 청킹 로직 추가. Runner, Repository 등 배치 관련 파일 전반을 수정.
-- **검증 완료**: K8s CronJob 수동 트리거(`kubectl create job --from=cronjob/...`)로 실제 라이브 EKS 클러스터에서 재현 테스트. OOM 재발 없이 정상 완료 확인 .
+- **증상**: `/stats/breakdown?type=DEVICE`, `type=REGION` 결과가 실제 브라우저로 클릭해도 항상 `UNKNOWN` 100%로만 나옴. 동시에 "오늘"(Redis 실시간) 클릭 수가 봇/미리보기 트래픽까지 포함해서 배치(Athena, 어제 이전) 값보다 과하게 잡히는 현상도 함께 확인됨.
+- **원인 1 (근본 원인)**: `infra/terraform/modules/edge/main.tf`의 CloudFront `forwarded_values.headers`에 `User-Agent`, `Accept-Language`가 빠져있어 redirect-service 입장에서 이 두 헤더가 항상 `null`로 도착. 디바이스 판별(`UserAgentResolver`)과 지역 근사(`Accept-Language` 국가 서브태그 파싱)가 둘 다 원천적으로 불가능한 상태였음.
+- **원인 2**: `RealtimeStatsRecorder`(Redis 실시간 카운터)에 `is_bot` 필터가 없어서, 설령 User-Agent가 정상 도달해도 봇 클릭이 "오늘" 통계엔 그대로 잡힘. Athena 배치(`AthenaQueries.java`)는 이미 `is_bot = false` 필터가 있어 실시간(오늘)과 배치(어제 이전) 집계 기준이 서로 달랐음.
+- **해결**: (1) CloudFront `headers` 목록에 `User-Agent`, `Accept-Language` 추가, (2) `RealtimeStatsRecorder.onClick()`에 `clickEvent.isBot()` 체크 추가해서 배치와 집계 기준 통일. 두 수정은 순서 의존적 — CloudFront 수정이 먼저 배포돼야 봇 필터도 실질적으로 동작함 (그 전까진 `isBot(null)`이 항상 `false`).
+- **담당**: CloudFront(hansol-01), Redis 실시간 필터(joon2730). 이슈로 등록해 전달함.
 
-### 배치 upsert 시 FK 제약조건 위반 (link_id 없음)
 
-- **증상**: 청킹 도입 후 재테스트 중, 일부 chunk에서 `Cannot add or update a child row: a foreign key constraint fails` 발생. 재시도(3회) + bisect(사이즈 2→1)까지 진행됐지만 계속 실패 → dead-letter로 격리 확정.
-- **원인**: `click_events`(S3/Athena)에는 클릭 기록이 있지만 `links` 테이블(MySQL)에는 존재하지 않는 `link_id`가 섞여 있었음. Athena 쿼리 결과(182,540건)와 MySQL `links.id` 전체를 `comm`으로 대조해서 확인.
-- **평가**: 재시도/bisect 로직 자체는 의도대로 동작 — 일시적 오류가 아닌 FK 위반을 결국 dead-letter로 격리해 배치 전체가 죽지 않고 완료됨. 다만 FK 위반은 재시도한다고 해결되는 문제가 아니라서, 3회 재시도 + bisect(depth10~11)까지 도는 건 불필요한 시간 낭비 — 다음 개선 시 FK 위반(SQLState `23000`)은 재시도 없이 즉시 skip하도록 분기 추가 권장.
-- **후속 조치**: dead-letter 대상 link_id를 재시도 로그에 실제 값으로 남기도록 개선 필요 (현재는 원인 파악을 위해 Athena/MySQL을 수동으로 대조해야 했음).
-- **검증 완료**: 이 FK 위반 상황에서도 배치가 정상 종료되고 나머지 데이터는 정상 적재됨을 확인.
+### Athena CronJob의 IAM 역할/워크그룹이 base에 하드코딩 (PR #130)
+
+- **증상**: kubistar의 PR #130(`infra/k8s/base/athena-batch-sa.yaml`, `athena-batch-configmap.yaml`) 리뷰 중, IAM 역할(`cronjob-role`)과 Athena 워크그룹 이름이 dev/prod 구분 없이 **base 파일에 그대로 하드코딩**돼있는 걸 발견.
+- **문제**: dev/prod는 서로 다른 IAM 역할·워크그룹을 써야 하는데, kustomize의 base/overlays 분리 원칙과 어긋남 — prod 배포 시 dev 값을 그대로 쓰게 될 위험.
+- **해결**: `overlays/dev/patch-athena-sa.yaml`, `overlays/dev/patch-athena-configmap.yaml`(prod도 동일 패턴)로 환경별 값을 분리하도록 전달, 이후 실제로 두 patch 파일이 추가되어 반영된 것을 GitHub에서 확인.
+
+### Athena SCHEMA_NOT_FOUND — QueryExecutionContext 누락 발견 및 전달
+
+- **증상**: 로컬에서 Athena 배치를 직접 실행해서 검증하던 중 `SCHEMA_NOT_FOUND: Schema 'default' does not exist` 에러 확인.
+- **원인**: `AthenaQueryExecutor.startQuery()`가 `StartQueryExecutionRequest`를 만들 때 `QueryExecutionContext.database(...)`를 지정하지 않아, Athena가 기본값 `default` 스키마를 찾다가 실패하는 것으로 추적.
+- **전달**: 원인을 승미님께 전달했고, 이후 PR #162(`Fix/athena query missing database context`)로 정식 반영됨
+- **로컬 재검증**: PR 머지 후 실제로 `database=snipy_click_logs`가 로그에 찍히고 `SCHEMA_NOT_FOUND` 없이 배치가 정상 실행되는 것까지 직접 확인.
+
+### 카카오 로그인 KOE006 — Redirect URI 미등록
+
+- **증상**: `https://app.dev.snipy.life/`에서 카카오 로그인 시도 시 카카오 자체 에러 화면(`앱 관리자 설정 오류 (KOE006)`) 발생 — "snipy 서비스 설정에 오류가 있어 이용할 수 없습니다."
+- **원인**: KOE006은 카카오 개발자 콘솔에 **등록된 Redirect URI 목록에 실제 요청 URL이 없을 때** 나는 에러. 즉 앱 코드(ConfigMap의 `KAKAO_REDIRECT_URI`) 문제가 아니라, 카카오 개발자 콘솔 쪽에 `https://app.dev.snipy.life/...` 콜백 URL 자체가 등록 안 돼있던 것.
+- **해결**: 카카오 개발자 콘솔 관리자에게 해당 Redirect URI 추가 요청.
+ 
+  
+
+## 8. 배포 전 체크리스트
+
+- [x] 로컬에서 `getDailyStats`/`compareLinks`/`getReferrerStats` 응답 형태 확인
+- [x] 오늘 날짜 실시간 대체 로직(`StatsService.toDailyStat()`) 단위 테스트 추가 (`StatsServiceTest.java` — `@Nested class DailyStats`)
+- [x] API 명세서(Notion) 갱신 — 갱신 완료
+
+## 9. 참고
+
+- `src/management-service/src/main/java/com/example/management/stats/controller/StatsController.java`
+- `src/management-service/src/main/java/com/example/management/stats/service/StatsService.java`
+- `src/management-service/src/main/java/com/example/management/stats/dto/StatsResponses.java`
+- `src/frontend/src/pages/LinkStats.jsx`
+- `src/db/V1__init_schema.sql` (link_daily_stats / link_daily_dimension_stats 스키마)
