@@ -34,7 +34,6 @@ Snipy(링크 단축 서비스)는 자체 회원가입 없이 **카카오 소셜 
      |<-- accessToken, refreshToken, isNewUser --|
 ```
 
-> ⚠️ **기존 API 명세서와의 차이**: Notion의 `API명세서_V1.0.0 > 로그인 하기` 문서는 클라이언트가 카카오 액세스 토큰(`kakaoAccessToken`)을 직접 서버로 넘기는 방식으로 적혀 있었다. 실제 구현은 **인가코드(authorization code) → 서버가 액세스 토큰으로 교환**하는 방식(Authorization Code Grant)으로 진행했다. 클라이언트가 카카오 토큰을 직접 다루지 않아 보안상 더 안전하다. **API 명세서 업데이트 필요.**
 
 ## 3. 도메인 모델
 
